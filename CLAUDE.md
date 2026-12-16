@@ -187,8 +187,8 @@ Always use `stream=True` with requests and enforce `MAX_RESPONSE_SIZE` (100KB) t
 ### Version Updates
 When bumping version, update **3 locations**:
 1. `wafw00f/__init__.py` - `__version__` variable
-2. `README.md` - Badge (line 18)
-3. `README.md` - ASCII art examples (lines 53 and 253)
+2. `README.md` - Badge (near the top)
+3. `README.md` - ASCII art examples (`~ WAFW00F : vX.Y.Z ~` in the `wafw00f -l` and usage examples)
 
 ### Commit Messages
 Follow conventional format:
