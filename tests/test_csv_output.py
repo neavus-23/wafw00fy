@@ -17,7 +17,8 @@ from requests.adapters import HTTPAdapter
 from requests.models import Response
 from requests.structures import CaseInsensitiveDict
 
-from wafw00f.main import buildResultRecord, main as wafw00f_main
+from wafw00f.main import buildResultRecord, flattenRecord, main as wafw00f_main
+from wafw00f.recon import summarize
 
 
 DETECTED_TARGET = 'https://waf-a.test/'
@@ -32,6 +33,8 @@ UNICODE_PLAIN_TARGET = 'http://plain-b.test/naïve,ok/'
 
 DETECTED_HEADER = ['url', 'detected', 'trigger_url', 'firewall', 'manufacturer']
 UNDETECTED_HEADER = ['url', 'trigger_url', 'detected', 'firewall', 'manufacturer']
+# Summary columns of the reconnaissance data, appended after the WAF columns.
+RECON_COLUMNS = list(summarize({}))
 
 # Both export runs of a test share this seed, so the randomized attack urls are
 # comparable between the CSV output and its JSON control.
@@ -109,11 +112,12 @@ def _read_json(path):
 
 def _expected_cells(record):
     """CSV writes None as an empty cell and every other value via str()."""
-    return {key: '' if value is None else str(value) for key, value in record.items()}
+    return {key: '' if value is None else str(value)
+            for key, value in flattenRecord(record).items()}
 
 
 def _header_for(control):
-    return DETECTED_HEADER if control[0]['detected'] else UNDETECTED_HEADER
+    return (DETECTED_HEADER if control[0]['detected'] else UNDETECTED_HEADER) + RECON_COLUMNS
 
 
 def _assert_matches_control(rows, control):
@@ -176,7 +180,7 @@ class TestCsvExport:
         _run_export(['-o', str(control_path)] + targets, monkeypatch)
         control = _read_json(control_path)
         assert len(control) == 2
-        assert sorted(control[0]) == sorted(DETECTED_HEADER)
+        assert sorted(control[0]) == sorted(DETECTED_HEADER + ['recon'])
 
         report_path = str(tmp_path / 'report') + (suffix or '')
         stdout = io.StringIO() if to_stdout else None
@@ -203,7 +207,7 @@ class TestCsvExport:
 
         rows = _read_csv(report_path)
         control = _read_json(control_path)
-        assert list(rows[0]) == DETECTED_HEADER
+        assert list(rows[0]) == DETECTED_HEADER + RECON_COLUMNS
         _assert_matches_control(rows, control)
         _assert_record_semantics(rows, targets)
 

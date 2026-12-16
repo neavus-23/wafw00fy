@@ -22,6 +22,7 @@ from wafw00f import __license__, __version__
 from wafw00f.lib.asciiarts import Color, randomArt
 from wafw00f.lib.evillib import waftoolsengine
 from wafw00f.manager import load_plugins
+from wafw00f.recon import run_recon, summarize
 from wafw00f.wafprio import wafdetectionsprio
 
 
@@ -296,7 +297,7 @@ def calclogginglevel(verbosity):
         level = 0
     return level
 
-def buildResultRecord(url, waf, evil_url=None):
+def buildResultRecord(url, waf, evil_url=None, recon=None):
     result = {}
     result['url'] = url
     if waf:
@@ -314,12 +315,148 @@ def buildResultRecord(url, waf, evil_url=None):
         result['detected'] = False
         result['firewall'] = 'None'
         result['manufacturer'] = 'None'
+    if recon is not None:
+        result['recon'] = recon
     return result
+
+def flattenRecord(record):
+    '''Return *record* with its nested recon data turned into flat columns.'''
+    flat = {key: value for key, value in record.items() if key != 'recon'}
+    if 'recon' in record:
+        flat.update(summarize(record['recon']))
+    return flat
+
+def _write_csv(results, handle):
+    csvwriter = csv.writer(handle, delimiter=',', quotechar='"',
+                           quoting=csv.QUOTE_MINIMAL)
+    header = None
+    for result in results:
+        row = flattenRecord(result)
+        if header is None:
+            header = list(row.keys())
+            csvwriter.writerow(header)
+        csvwriter.writerow([row.get(key) for key in header])
+
+def _fmt(value):
+    if value is None or value == [] or value == '':
+        return '-'
+    if isinstance(value, list):
+        return ', '.join(str(v) for v in value)
+    return str(value)
+
+def print_recon(recon):
+    '''Print the reconnaissance results in a human readable way.'''
+    (W, Y, G, R, B, C, E) = Color.unpack()
+
+    def section(title):
+        print('%s[%s]%s' % (Y, title, E))
+
+    def line(label, value, color=W):
+        print('    %-22s %s%s%s' % (label + ':', color, _fmt(value), E))
+
+    def error_of(part):
+        if isinstance(part, dict) and part.get('error') and len(part) <= 3:
+            message = str(part['error'])
+            line('Error', message if len(message) <= 120 else message[:117] + '...', R)
+            return True
+        return False
+
+    print('%s[*] Reconnaissance of %s%s' % (B, recon.get('host'), E))
+    dns = recon.get('dns', {})
+    section('DNS')
+    if dns.get('error'):
+        line('Error', dns['error'], R)
+    for rtype, values in dns.get('records', {}).items():
+        if values:
+            line(rtype, values)
+    if 'ptr' in dns:
+        line('PTR', dns['ptr'])
+    if dns.get('note'):
+        line('Note', dns['note'])
+    if 'spf' in dns:
+        line('SPF', dns['spf'])
+        line('DMARC', dns['dmarc'])
+
+    png = recon.get('ping', {})
+    section('Ping')
+    if 'alive' in png:
+        line('Reachable', 'yes' if png['alive'] else 'no', G if png['alive'] else R)
+        line('Method', png.get('method') + (':%s' % png['port'] if png.get('port') else ''))
+        rtt = png.get('rtt_ms')
+        if rtt:
+            line('RTT (ms)', 'min %s / avg %s / max %s' % (rtt['min'], rtt['avg'], rtt['max']))
+        line('Packet loss (%)', png.get('packet_loss'))
+        if png.get('icmp_error'):
+            line('ICMP', png['icmp_error'])
+        if png.get('error'):
+            line('Error', png['error'], R)
+    else:
+        error_of(png)
+
+    http = recon.get('http', {})
+    section('HTTP/HTTPS')
+    if not error_of(http):
+        for scheme in ('http', 'https'):
+            entry = http.get(scheme, {})
+            if entry.get('error'):
+                line(scheme.upper(), entry['error'], R)
+                continue
+            status = '%s %s (%s ms)' % (entry.get('status'), entry.get('reason'),
+                                        entry.get('response_time_ms'))
+            ok = entry.get('status') and entry['status'] < 400
+            line(scheme.upper(), status, G if ok else R)
+            if entry.get('redirects'):
+                line('  Redirects to', '%s -> %s' % (entry['final_url'], entry.get('final_status')))
+        line('HTTP -> HTTPS', 'yes' if http.get('http_to_https') else 'no',
+             G if http.get('http_to_https') else R)
+
+    tls = recon.get('tls', {})
+    section('TLS')
+    if not error_of(tls):
+        line('Valid', 'yes' if tls.get('valid') else 'no (%s)' % tls.get('validation_error'),
+             G if tls.get('valid') else R)
+        line('Subject', tls.get('subject', {}).get('commonName'))
+        issuer = tls.get('issuer', {})
+        line('Issuer', issuer.get('organizationName') or issuer.get('commonName'))
+        line('SAN', tls.get('san'))
+        line('Valid until', '%s (%s days)' % (tls.get('not_after'), tls.get('days_to_expire')))
+        line('Protocol', '%s %s' % (tls.get('tls_version'), tls.get('cipher')))
+
+    whois = recon.get('whois', {})
+    section('WHOIS')
+    if not error_of(whois):
+        line('Domain', whois.get('domain'))
+        line('Registrar', whois.get('registrar'))
+        line('Created', whois.get('created'))
+        line('Expires', whois.get('expires'))
+        line('Updated', whois.get('updated'))
+        line('Name servers', whois.get('name_servers'))
+
+    tech = recon.get('technologies', {})
+    section('Technologies')
+    if not error_of(tech):
+        for header, value in tech.get('headers', {}).items():
+            line(header, value)
+        line('Detected', tech.get('technologies'))
+        line('Security headers', tech.get('security_headers_present'), G)
+        line('Missing headers', tech.get('security_headers_missing'), R)
+        for name, label in (('robots_txt', 'robots.txt'), ('security_txt', 'security.txt')):
+            entry = tech.get(name, {})
+            line(label, 'found' if entry.get('found') else 'not found')
+
+    geo = recon.get('geo', {})
+    section('Geo/ASN')
+    if not error_of(geo):
+        line('Location', ', '.join(x for x in (geo.get('city'), geo.get('region'),
+                                               geo.get('country')) if x))
+        line('ISP / Org', '%s / %s' % (geo.get('isp'), geo.get('org')))
+        line('ASN', geo.get('asn'))
+        line('Hosting', geo.get('hosting'))
 
 def getTextResults(res=[]):
     # leaving out some space for future possibilities of newer columns
     # newer columns can be added to this tuple below
-    keys = ('detected')
+    keys = ('detected', 'recon')
     res = [({key: ba[key] for key in ba if key not in keys}) for ba in res]
     rows = []
     for dk in res:
@@ -401,6 +538,9 @@ def main():
                       help='Set the timeout for the requests.')
     parser.add_option('--no-colors', dest='colors', action='store_false',
                       default=True, help='Disable ANSI colors in output.')
+    parser.add_option('--no-recon', dest='recon', action='store_false', default=True,
+                      help='Skip the reconnaissance checks (DNS, ping, HTTP/HTTPS status, '
+                           'WHOIS, TLS, technologies and Geo/ASN) and only detect WAFs.')
 
     options, args = parser.parse_args()
 
@@ -504,11 +644,20 @@ def main():
                 'http': options.proxy,
                 'https': options.proxy,
             }
+        recon = None
+        if options.recon:
+            if options.proxy:
+                log.warning('Ping, DNS, WHOIS, TLS and Geo/ASN checks do not go through the proxy')
+            recon = run_recon(target, timeout=options.timeout,
+                              extraheaders=extraheaders, proxies=proxies)
+            print_recon(recon)
         attacker = WAFW00F(target, debuglevel=options.verbose, path=pret.path,
                     followredirect=options.followredirect, extraheaders=extraheaders,
                         proxies=proxies, timeout=options.timeout)
         if attacker.rq is None:
             log.error('Site %s appears to be down' % pret.hostname)
+            if recon is not None:
+                results.append(buildResultRecord(target, None, None, recon))
             continue
         if options.test:
             if options.test in attacker.wafdetections:
@@ -524,7 +673,7 @@ def main():
         log.info('Identified WAF: %s' % waf)
         if len(waf) > 0:
             for i in waf:
-                results.append(buildResultRecord(target, i, xurl))
+                results.append(buildResultRecord(target, i, xurl, recon))
             print('[+] The site %s%s%s is behind %s%s%s WAF.' % (B, target, E, C, (E+' and/or '+C).join(waf), E))
         if (options.findall) or len(waf) == 0:
             print('[+] Generic Detection results:')
@@ -533,10 +682,10 @@ def main():
                 log.info('Generic Detection: %s' % attacker.knowledge['generic']['reason'])
                 print('[*] The site %s seems to be behind a WAF or some sort of security solution' % target)
                 print('[~] Reason: %s' % attacker.knowledge['generic']['reason'])
-                results.append(buildResultRecord(target, 'generic', generic_url))
+                results.append(buildResultRecord(target, 'generic', generic_url, recon))
             else:
                 print('[-] No WAF detected by the generic detection')
-                results.append(buildResultRecord(target, None, None))
+                results.append(buildResultRecord(target, None, None, recon))
         print('[~] Number of requests: %s' % attacker.requestnumber)
     #print table of results
     if len(results) > 0:
@@ -547,15 +696,7 @@ def main():
             if options.format == 'json':
                 json.dump(results, sys.stdout, indent=2, sort_keys=True)
             elif options.format == 'csv':
-                csvwriter = csv.writer(sys.stdout, delimiter=',', quotechar='"',
-                    quoting=csv.QUOTE_MINIMAL)
-                count = 0
-                for result in results:
-                    if count == 0:
-                        header = result.keys()
-                        csvwriter.writerow(header)
-                        count += 1
-                    csvwriter.writerow([result[key] for key in header])
+                _write_csv(results, sys.stdout)
             else:
                 print(os.linesep.join(getTextResults(results)))
         elif options.output.endswith('.json'):
@@ -565,15 +706,7 @@ def main():
         elif options.output.endswith('.csv'):
             log.debug('Exporting data in csv format to file: %s' % (options.output))
             with _open_output(options.output) as outfile:
-                csvwriter = csv.writer(outfile, delimiter=',', quotechar='"',
-                    quoting=csv.QUOTE_MINIMAL)
-                count = 0
-                for result in results:
-                    if count == 0:
-                        header = result.keys()
-                        csvwriter.writerow(header)
-                        count += 1
-                    csvwriter.writerow([result[key] for key in header])
+                _write_csv(results, outfile)
         else:
             log.debug('Exporting data in text format to file: %s' % (options.output))
             if options.format == 'json':
@@ -581,15 +714,7 @@ def main():
                     json.dump(results, outfile, indent=2, sort_keys=True)
             elif options.format == 'csv':
                 with _open_output(options.output) as outfile:
-                    csvwriter = csv.writer(outfile, delimiter=',', quotechar='"',
-                        quoting=csv.QUOTE_MINIMAL)
-                    count = 0
-                    for result in results:
-                        if count == 0:
-                            header = result.keys()
-                            csvwriter.writerow(header)
-                            count += 1
-                        csvwriter.writerow([result[key] for key in header])
+                    _write_csv(results, outfile)
             else:
                 with _open_output(options.output) as outfile:
                     outfile.write(os.linesep.join(getTextResults(results)))

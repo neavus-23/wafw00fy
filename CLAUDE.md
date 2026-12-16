@@ -97,6 +97,13 @@ git push
 - Disables SSL warnings for testing self-signed certificates
 - Streams responses in 8KB chunks
 
+**recon/** - Reconnaissance (runs on every scan unless `--no-recon`)
+- `run_recon(target_url, timeout, extraheaders, proxies)` runs every check in parallel and isolates failures (`{'error': ...}`)
+- `dns_check.py` (dnspython, socket fallback), `ping_check.py` (ICMP with TCP fallback), `http_check.py` (HTTP and HTTPS status, redirects)
+- `osint.py`: WHOIS (port 43 + IANA referral), TLS certificate, technology/security header fingerprint, robots/security.txt, Geo/ASN via ip-api.com
+- `summarize(recon)` gives the flat columns used by CSV output (`flattenRecord()` in main.py)
+- Tests keep `main()` offline with the autouse `fake_recon` fixture in `tests/conftest.py`
+
 ### Detection Flow
 
 1. **Normal request**: Baseline HTTP request to establish normal behavior
