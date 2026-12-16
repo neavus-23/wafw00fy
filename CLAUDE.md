@@ -101,7 +101,14 @@ git push
 - `run_recon(target_url, timeout, extraheaders, proxies)` runs every check in parallel and isolates failures (`{'error': ...}`)
 - `dns_check.py` (dnspython, socket fallback), `ping_check.py` (ICMP with TCP fallback), `http_check.py` (HTTP and HTTPS status, redirects)
 - `osint.py`: WHOIS (port 43 + IANA referral), TLS certificate, technology/security header fingerprint, robots/security.txt, Geo/ASN via ip-api.com
-- `summarize(recon)` gives the flat columns used by CSV output (`flattenRecord()` in main.py)
+
+**targets.py** - Target list loading for `-i` (csv/json/text)
+- CSV: detects delimiter (`, ; tab |`), UTF-8 BOM / cp1252, finds the target column by name (`TARGET_COLUMNS`), skips blanks, `#` comments and duplicates
+
+**report.py** - CSV report (`-o file.csv` / `-f csv`)
+- `build_rows(results, scan_info)`: one row per target, English headers, `;` separator, UTF-8 BOM for files, decimal commas (Spanish Excel)
+- `safe_cell()` keeps cells on one line and neutralises formula injection
+- `scan_info` (built in `main()`) carries per-target host, down state, generic reason and scan time
 - Tests keep `main()` offline with the autouse `fake_recon` fixture in `tests/conftest.py`
 
 ### Detection Flow

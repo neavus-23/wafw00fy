@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 
+from wafw00f.recon.http_check import short_error
+
 LOSS_RE = re.compile(r'(\d+(?:\.\d+)?)%\s*(?:packet\s*)?loss', re.I)
 # Linux/macOS: rtt min/avg/max/mdev = 1.1/2.2/3.3/0.4 ms
 UNIX_RTT_RE = re.compile(r'=\s*([\d.]+)/([\d.]+)/([\d.]+)')
@@ -78,7 +80,7 @@ def tcp_ping(host, ports=(443, 80), timeout=7):
                     'rtt_ms': {'min': elapsed, 'avg': elapsed, 'max': elapsed},
                     'packet_loss': 0.0}
         except OSError as exc:
-            errors.append('%s: %s' % (port, exc))
+            errors.append('%s: %s' % (port, short_error(exc)))
     return {'method': 'tcp', 'alive': False, 'rtt_ms': None, 'packet_loss': 100.0,
             'error': '; '.join(errors)}
 

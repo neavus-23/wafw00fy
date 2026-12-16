@@ -94,7 +94,7 @@ def whois_lookup(domain, timeout=7):
     '''Follow IANA referrals and return the parsed WHOIS of *domain*.'''
     tld = domain.rsplit('.', 1)[-1].lower()
     if '.' not in domain or tld in RESERVED_TLDS:
-        return {'domain': domain, 'error': 'reserved or local name: no public WHOIS'}
+        return {'domain': domain, 'skipped': 'reserved or local name: no public WHOIS'}
     iana = whois_query(IANA_WHOIS, tld, timeout)
     refer = REFER_RE.search(iana)
     if not refer:
@@ -255,7 +255,7 @@ def geo_asn(ip, timeout=7):
     address = ipaddress.ip_address(ip)
     if not address.is_global:
         # Never send internal addresses to a third party; they have no Geo/ASN anyway.
-        return {'ip': ip, 'error': 'private or reserved IP address: not looked up'}
+        return {'ip': ip, 'skipped': 'private or reserved IP address: not looked up'}
     resp = requests.get(GEO_URL % ip, timeout=timeout)
     data = resp.json()
     if data.get('status') != 'success':

@@ -12,7 +12,7 @@ import requests
 import responses
 
 from wafw00f import recon
-from wafw00f.main import buildResultRecord, flattenRecord, getTextResults
+from wafw00f.main import buildResultRecord, getTextResults
 from wafw00f.recon import dns_check, http_check, osint, ping_check
 
 LINUX_PING = """PING example.test (192.0.2.1) 56(84) bytes of data.
@@ -135,13 +135,13 @@ class TestPing:
         monkeypatch.setattr(ping_check.shutil, 'which', lambda name: None)
 
         def refuse(addr, timeout):
-            raise ConnectionRefusedError('refused')
+            raise ConnectionRefusedError(111, 'Connection refused')
 
         monkeypatch.setattr(socket, 'create_connection', refuse)
         result = ping_check.ping('example.test')
         assert result['alive'] is False
         assert result['packet_loss'] == 100.0
-        assert '443' in result['error'] and '80' in result['error']
+        assert result['error'] == '443: connection refused; 80: connection refused'
 
     def test_windows_command(self, monkeypatch):
         monkeypatch.setattr(sys, 'platform', 'win32')
@@ -366,26 +366,14 @@ class TestRunRecon:
         assert '_response' not in result['http']['http']
         assert '_response' not in result['http']['https']
 
-    def test_summarize_handles_errors(self):
-        summary = recon.summarize({'ping': {'error': 'x'}, 'tls': {'error': 'y'}})
-        assert summary['ip'] is None
-        assert summary['ping_ms'] is None
-        assert summary['tls_issuer'] is None
-
 
 # ----------------------------------------------------------------- main() integration
 
 class TestMainIntegration:
-    def test_record_includes_and_flattens_recon(self, fake_recon):
+    def test_record_includes_recon(self, fake_recon):
         from tests.conftest import FAKE_RECON
         record = buildResultRecord('https://example.test', None, None, FAKE_RECON)
         assert record['recon'] is FAKE_RECON
-        flat = flattenRecord(record)
-        assert 'recon' not in flat
-        assert flat['ip'] == '192.0.2.10'
-        assert flat['https_status'] == 200
-        assert flat['tls_issuer'] == 'Test CA'
-        assert flat['missing_security_headers'] == 'Permissions-Policy'
 
     def test_text_output_ignores_recon(self):
         from tests.conftest import FAKE_RECON
@@ -484,13 +472,13 @@ class TestResolverFallbacks:
     @pytest.mark.parametrize('ip', ['127.0.0.1', '10.1.2.3', '192.168.0.1', '::1', 'fe80::1'])
     def test_geo_skips_private_addresses(self, ip):
         result = osint.geo_asn(ip)  # no HTTP mock: a request would raise
-        assert 'private' in result['error']
+        assert 'private' in result['skipped']
 
     @pytest.mark.parametrize('domain', ['localhost', 'site.test', 'x.invalid', 'printer.local',
                                         'example.com.example'])
     def test_whois_skips_reserved_names(self, domain, monkeypatch):
         monkeypatch.setattr(osint, 'whois_query', lambda *a, **k: pytest.fail('queried'))
-        assert 'reserved' in osint.whois_lookup(domain)['error']
+        assert 'reserved' in osint.whois_lookup(domain)['skipped']
 
 
 class TestTextOutput:

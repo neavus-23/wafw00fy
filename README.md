@@ -260,6 +260,53 @@ $   wafw00f https://example.org
 [~] Number of requests: 2
 ```
 
+### Scanning a list of domains from CSV
+
+Pass a list of targets with `-i`. CSV files may be saved straight from Excel:
+comma, semicolon, tab or `|` separators, UTF-8 (with or without BOM) and the
+Windows ANSI encoding are all detected automatically.
+
+The column with the domains must be named one of `url`, `domain`, `host`,
+`hostname`, `website`, `site`, `target`, `dominio`, `sitio` or `equipo`
+(case insensitive). Other columns are ignored. Each cell may hold a bare domain
+(`example.com`, scanned over https), a full URL (`http://example.com/`) or a URL
+with a port (`https://example.com:8443/`). Blank cells, cells starting with `#`
+and duplicates are skipped. A one-column file without a header also works.
+See [docs/targets-example.csv](docs/targets-example.csv):
+
+```
+domain;name;notes
+example.com;Main site;Production
+https://shop.example.com/;Shop;
+```
+
+```
+$ wafw00f -i targets.csv -o report.csv
+```
+
+The CSV report has **one row per target** of the list, including sites that are
+down, and is written for Excel in a Spanish locale: `;` separator, UTF-8 with BOM
+and decimal commas. Columns:
+
+| Group | Columns |
+|---|---|
+| Target | Target, Host, Site Status (Up/Down) |
+| WAF | WAF Detected (Yes/No/Unknown), WAF, Manufacturer, Detection Method (Signature / Generic), Detection Reason, Trigger URL |
+| DNS | IP Address, IPv4 Addresses, IPv6 Addresses, CNAME, Name Servers, MX Records, SPF, DMARC |
+| Ping | Ping Reachable, Ping Method (ICMP / TCP:port), Ping Avg (ms), Packet Loss (%) |
+| HTTP/HTTPS | HTTP Status, HTTP Response (ms), HTTPS Status, HTTPS Response (ms), HTTP to HTTPS Redirect, Final URL |
+| TLS | TLS Valid, TLS Validation Error, TLS Subject, TLS Issuer, TLS SANs, TLS Valid From, TLS Valid Until, TLS Days to Expiry, TLS Protocol |
+| WHOIS | Registrar, Domain Created, Domain Expires, WHOIS Name Servers |
+| Technologies | Server, X-Powered-By, Technologies, Security Headers Present, Security Headers Missing, robots.txt, security.txt |
+| Geo/ASN | Country, City, ISP, Organization, ASN, Hosting Provider |
+| Diagnostics | Check Errors (checks that failed), Skipped Checks (checks that do not apply, e.g. WHOIS of an IP), Scanned At (UTC) |
+
+Several WAFs found for one target (`-a`) are listed in the same cell, separated
+by `; `. Dates use `YYYY-MM-DD`. Cells that a spreadsheet would run as a formula
+(starting with `=`, `+`, `-` or `@`) are prefixed with `'`. With `--no-recon`
+only the Target, WAF and Scanned At columns are written. Output to stdout
+(`-o - -f csv`) uses the same format without the BOM.
+
 ### Reconnaissance
 
 Besides WAF detection, every scan also runs a set of reconnaissance checks
@@ -279,7 +326,7 @@ Notes:
 - Geo/ASN data comes from the public [ip-api.com](https://ip-api.com) service, so the target IP is sent to that third party.
 - With `--proxy`, only the HTTP/HTTPS checks go through the proxy; ping, DNS, WHOIS, TLS and Geo/ASN do not.
 - A failing check is reported as an error and never stops the scan.
-- JSON output (`-o out.json`) contains the full data in a `recon` object per result; CSV output appends summary columns (`ip`, `ping_ms`, `http_status`, `https_status`, `tls_expires`, `whois_registrar`, `country`, `asn`, ...); the text table is unchanged.
+- JSON output (`-o out.json`) contains the full data in a `recon` object per result; CSV output is the report described above; the text table is unchanged.
 - Use `--no-recon` to skip these checks and only detect WAFs.
 
 ## How do I install it?
