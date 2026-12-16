@@ -5,7 +5,6 @@ Copyright (C) 2026, WAFW00F Developers.
 See the LICENSE file for copying permission.
 '''
 
-import csv
 import io
 import json
 import logging
@@ -15,14 +14,16 @@ import re
 import sys
 import string
 import urllib.parse
-from collections import defaultdict
+from datetime import datetime, timezone
 from optparse import OptionParser
 
 from wafw00f import __license__, __version__
 from wafw00f.lib.asciiarts import Color, randomArt
 from wafw00f.lib.evillib import waftoolsengine
 from wafw00f.manager import load_plugins
-from wafw00f.recon import run_recon, summarize
+from wafw00f.recon import run_recon
+from wafw00f.report import write_csv_report
+from wafw00f.targets import TargetFileError, load_targets
 from wafw00f.wafprio import wafdetectionsprio
 
 
@@ -319,24 +320,6 @@ def buildResultRecord(url, waf, evil_url=None, recon=None):
         result['recon'] = recon
     return result
 
-def flattenRecord(record):
-    '''Return *record* with its nested recon data turned into flat columns.'''
-    flat = {key: value for key, value in record.items() if key != 'recon'}
-    if 'recon' in record:
-        flat.update(summarize(record['recon']))
-    return flat
-
-def _write_csv(results, handle):
-    csvwriter = csv.writer(handle, delimiter=',', quotechar='"',
-                           quoting=csv.QUOTE_MINIMAL)
-    header = None
-    for result in results:
-        row = flattenRecord(result)
-        if header is None:
-            header = list(row.keys())
-            csvwriter.writerow(header)
-        csvwriter.writerow([row.get(key) for key in header])
-
 def _fmt(value):
     if value is None or value == [] or value == '':
         return '-'
@@ -358,9 +341,12 @@ def print_recon(recon):
         print('    %-22s %s%s%s' % (label + ':', color, text, E))
 
     def error_of(part):
+        '''Print the error or skip reason of a check; True when there is nothing else.'''
+        if isinstance(part, dict) and part.get('skipped'):
+            line('Skipped', part['skipped'])
+            return True
         if isinstance(part, dict) and part.get('error') and len(part) <= 3:
-            message = str(part['error'])
-            line('Error', message, R)
+            line('Error', str(part['error']), R)
             return True
         return False
 
@@ -503,10 +489,10 @@ def getheaders(fn):
 class RequestBlocked(Exception):
     pass
 
-def _open_output(path):
+def _open_output(path, encoding=None, newline=None):
     '''Open *path* for writing, exiting with an error message if that fails.'''
     try:
-        return open(path, 'w')
+        return open(path, 'w', encoding=encoding, newline=newline)
     except OSError as exc:
         logging.getLogger('wafw00f').error(
             'File %s could not be written: %s', path, exc
@@ -595,29 +581,17 @@ def main():
     if options.input:
         log.debug('Loading file "%s"' % options.input)
         try:
-            if options.input.endswith('.json'):
-                with open(options.input) as f:
-                    try:
-                        urls = json.loads(f.read())
-                    except json.decoder.JSONDecodeError:
-                        log.critical('JSON file %s did not contain well-formed JSON', options.input)
-                        sys.exit(1)
-                log.info('Found: %s urls to check.' %(len(urls)))
-                targets = [ item['url'] for item in urls ]
-            elif options.input.endswith('.csv'):
-                columns = defaultdict(list)
-                with open(options.input) as f:
-                    reader = csv.DictReader(f)
-                    for row in reader:
-                        for (k,v) in row.items():
-                            columns[k].append(v)
-                targets = columns['url']
-            else:
-                with open(options.input) as f:
-                    targets = [x for x in f.read().splitlines()]
-        except FileNotFoundError:
+            targets = load_targets(options.input)
+        except (FileNotFoundError, IsADirectoryError, PermissionError):
             log.error('File %s could not be read. No targets loaded.', options.input)
             sys.exit(1)
+        except TargetFileError as exc:
+            log.critical('Input file %s: %s', options.input, exc)
+            sys.exit(1)
+        if not targets:
+            log.error('File %s does not contain any target.', options.input)
+            sys.exit(1)
+        log.info('Found: %s urls to check.' % len(targets))
     else:
         targets = args
     if options.output and options.output != '-':
@@ -631,6 +605,7 @@ def main():
                       output_dir, options.output)
             sys.exit(1)
     results = []
+    scan_info = {}
     for target in targets:
         if not target.startswith('http'):
             log.info('The url %s should start with http:// or https:// .. fixing (might make this unusable)' % target)
@@ -641,6 +616,9 @@ def main():
             log.critical('The url %s is not well formed' % target)
             sys.exit(1)
         log.info('starting wafw00f on %s' % target)
+        info = scan_info.setdefault(target, {})
+        info['host'] = pret.hostname or ''
+        info['scanned_at'] = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
         proxies = dict()
         if options.proxy:
             proxies = {
@@ -659,8 +637,8 @@ def main():
                         proxies=proxies, timeout=options.timeout)
         if attacker.rq is None:
             log.error('Site %s appears to be down' % pret.hostname)
-            if recon is not None:
-                results.append(buildResultRecord(target, None, None, recon))
+            info['down'] = True
+            results.append(buildResultRecord(target, None, None, recon))
             continue
         if options.test:
             if options.test in attacker.wafdetections:
@@ -685,6 +663,7 @@ def main():
                 log.info('Generic Detection: %s' % attacker.knowledge['generic']['reason'])
                 print('[*] The site %s seems to be behind a WAF or some sort of security solution' % target)
                 print('[~] Reason: %s' % attacker.knowledge['generic']['reason'])
+                info['reason'] = attacker.knowledge['generic']['reason']
                 results.append(buildResultRecord(target, 'generic', generic_url, recon))
             else:
                 print('[-] No WAF detected by the generic detection')
@@ -699,7 +678,7 @@ def main():
             if options.format == 'json':
                 json.dump(results, sys.stdout, indent=2, sort_keys=True)
             elif options.format == 'csv':
-                _write_csv(results, sys.stdout)
+                write_csv_report(results, sys.stdout, scan_info)
             else:
                 print(os.linesep.join(getTextResults(results)))
         elif options.output.endswith('.json'):
@@ -708,16 +687,17 @@ def main():
                 json.dump(results, outfile, indent=2, sort_keys=True)
         elif options.output.endswith('.csv'):
             log.debug('Exporting data in csv format to file: %s' % (options.output))
-            with _open_output(options.output) as outfile:
-                _write_csv(results, outfile)
+            # UTF-8 with BOM so Excel detects the encoding when opening the file.
+            with _open_output(options.output, 'utf-8-sig', '') as outfile:
+                write_csv_report(results, outfile, scan_info)
         else:
             log.debug('Exporting data in text format to file: %s' % (options.output))
             if options.format == 'json':
                 with _open_output(options.output) as outfile:
                     json.dump(results, outfile, indent=2, sort_keys=True)
             elif options.format == 'csv':
-                with _open_output(options.output) as outfile:
-                    _write_csv(results, outfile)
+                with _open_output(options.output, 'utf-8-sig', '') as outfile:
+                    write_csv_report(results, outfile, scan_info)
             else:
                 with _open_output(options.output) as outfile:
                     outfile.write(os.linesep.join(getTextResults(results)))

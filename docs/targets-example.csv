@@ -1,0 +1,4 @@
+domain;name;notes
+example.com;Main site;Production
+https://shop.example.com/;Shop;
+http://intranet.example.local:8080/;Intranet;Internal port
