@@ -6,6 +6,7 @@ See the LICENSE file for copying permission.
 Passive OSINT on a site: WHOIS, TLS certificate, technologies and Geo/ASN.
 '''
 
+import ipaddress
 import os
 import re
 import socket
@@ -84,9 +85,16 @@ def registered_domain(host):
     return '.'.join(labels[-2:])
 
 
+# Special-use names (RFC 2606 / RFC 6761 / RFC 6762) that have no WHOIS.
+RESERVED_TLDS = ('localhost', 'test', 'invalid', 'example', 'local', 'internal', 'lan',
+                 'home', 'corp', 'localdomain', 'onion')
+
+
 def whois_lookup(domain, timeout=7):
     '''Follow IANA referrals and return the parsed WHOIS of *domain*.'''
-    tld = domain.rsplit('.', 1)[-1]
+    tld = domain.rsplit('.', 1)[-1].lower()
+    if '.' not in domain or tld in RESERVED_TLDS:
+        return {'domain': domain, 'error': 'reserved or local name: no public WHOIS'}
     iana = whois_query(IANA_WHOIS, tld, timeout)
     refer = REFER_RE.search(iana)
     if not refer:
@@ -244,6 +252,10 @@ def well_known_files(base_url, fetch):
 
 def geo_asn(ip, timeout=7):
     '''Geolocation and ASN of *ip* using the public ip-api.com service.'''
+    address = ipaddress.ip_address(ip)
+    if not address.is_global:
+        # Never send internal addresses to a third party; they have no Geo/ASN anyway.
+        return {'ip': ip, 'error': 'private or reserved IP address: not looked up'}
     resp = requests.get(GEO_URL % ip, timeout=timeout)
     data = resp.json()
     if data.get('status') != 'success':
