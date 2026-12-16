@@ -294,18 +294,71 @@ pipx install git+https://github.com/neavus-23/wafw00fy.git
 >
 > Check with `wafw00f --help`: the fork lists the `--no-recon` option.
 
-### From source
+### From source (local copy)
 
-> NOTE: Be careful not to break your system packages while installing wafw00f.
-> Use a virtual environment as shown below.
+Use this to keep a local copy of the repository on your computer. A virtual
+environment keeps it separate from other Python packages, including the
+original `wafw00f`.
+
+**1. Get the code**, with Git:
 
 ```
 git clone https://github.com/neavus-23/wafw00fy.git
-cd wafw00fy/
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-python3 -m pip install .
+cd wafw00fy
 ```
+
+or without Git: on the repository page click **Code → Download ZIP**, extract
+it and open a terminal in the `wafw00fy-master` folder.
+
+**2. Create and activate a virtual environment**
+
+Linux / macOS:
+
+```
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Windows (PowerShell):
+
+```
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+If PowerShell refuses to run the script, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once and activate again.
+In the classic command prompt (CMD) use `.venv\Scripts\activate.bat`. When it is
+active, the prompt starts with `(.venv)`.
+
+**3. Install**
+
+```
+python -m pip install --upgrade pip
+python -m pip install -e .
+```
+
+`-e` (editable) means local changes and `git pull` take effect without
+reinstalling. The dependencies, `dnspython` included, are installed
+automatically.
+
+**4. Check**
+
+```
+wafw00f --version
+wafw00f --help
+```
+
+The help must list `--no-recon`. If it does not, another `wafw00f` is being
+run: make sure the virtual environment is active.
+
+**5. Day to day**
+
+- Activate the environment in every new terminal before running `wafw00f`
+  (`source .venv/bin/activate` or `.venv\Scripts\Activate.ps1`).
+- Update with `git pull`; if the dependencies changed, run
+  `python -m pip install -e .` again. With the ZIP, download it again.
+- Leave the environment with `deactivate`. To uninstall, delete the folder.
 
 ### Via Docker
 
