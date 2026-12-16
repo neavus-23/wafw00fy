@@ -61,6 +61,12 @@ def icmp_ping(host, count=3, timeout=7):
     return result
 
 
+def ports_for(port=None):
+    '''TCP ports to probe: the explicit target port first, then 443 and 80.'''
+    ports = [port] if port else []
+    return ports + [p for p in (443, 80) if p not in ports]
+
+
 def tcp_ping(host, ports=(443, 80), timeout=7):
     errors = []
     for port in ports:
@@ -77,11 +83,11 @@ def tcp_ping(host, ports=(443, 80), timeout=7):
             'error': '; '.join(errors)}
 
 
-def ping(host, timeout=7, count=3):
-    '''Ping *host* via ICMP; fall back to a TCP connect on 443/80 if that fails.'''
+def ping(host, timeout=7, count=3, port=None):
+    '''Ping *host* via ICMP; fall back to a TCP connect if that fails.'''
     result = icmp_ping(host, count=count, timeout=timeout)
     if result['alive']:
         return result
-    fallback = tcp_ping(host, timeout=timeout)
+    fallback = tcp_ping(host, ports=ports_for(port), timeout=timeout)
     fallback['icmp_error'] = result.get('error') or 'no ICMP reply (possibly filtered)'
     return fallback

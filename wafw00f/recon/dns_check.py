@@ -41,6 +41,22 @@ def _fallback_lookup(host):
     return result
 
 
+def _add_system_addresses(host, result):
+    '''Fill missing A/AAAA records from the system resolver (hosts file, mDNS...).
+
+    dnspython only asks DNS servers, so names such as localhost or entries of
+    /etc/hosts would otherwise have no address.
+    '''
+    records = result['records']
+    if records.get('A') or records.get('AAAA'):
+        return
+    fallback = _fallback_lookup(host)['records']
+    if fallback['A'] or fallback['AAAA']:
+        records.update(fallback)
+        result.pop('error', None)
+        result['note'] = 'addresses from the system resolver (not found in DNS)'
+
+
 def _format_rdata(rtype, rdata):
     if rtype == 'MX':
         return '%s %s' % (rdata.preference, str(rdata.exchange).rstrip('.'))
@@ -83,14 +99,14 @@ def dns_lookup(host, timeout=7):
             result['records'][rtype] = _query(resolver, host, rtype)
     except dns.resolver.NXDOMAIN:
         result['error'] = 'NXDOMAIN: the domain does not exist'
+        _add_system_addresses(host, result)
         return result
     except dns.exception.DNSException as exc:
         result['error'] = '%s: %s' % (type(exc).__name__, exc)
-        if not any(result['records'].values()):
-            fallback = _fallback_lookup(host)
-            result['records'].update(fallback['records'])
+        _add_system_addresses(host, result)
         return result
 
+    _add_system_addresses(host, result)
     spf = [t for t in result['records'].get('TXT', []) if t.lower().startswith('v=spf1')]
     result['spf'] = spf[0] if spf else None
     try:

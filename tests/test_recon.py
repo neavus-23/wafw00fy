@@ -319,21 +319,21 @@ class TestTechnologies:
 class TestGeo:
     @responses.activate
     def test_success(self):
-        responses.add(responses.GET, 'http://ip-api.com/json/192.0.2.1', json={
+        responses.add(responses.GET, 'http://ip-api.com/json/8.8.8.8', json={
             'status': 'success', 'country': 'Costa Rica', 'countryCode': 'CR',
             'regionName': 'San José', 'city': 'San José', 'isp': 'ISP', 'org': 'Org',
             'as': 'AS64496 Example', 'asname': 'EXAMPLE', 'hosting': False,
-            'query': '192.0.2.1'})
-        result = osint.geo_asn('192.0.2.1')
+            'query': '8.8.8.8'})
+        result = osint.geo_asn('8.8.8.8')
         assert result['country'] == 'Costa Rica'
         assert result['asn'] == 'AS64496 Example'
         assert result['source'] == 'ip-api.com'
 
     @responses.activate
     def test_failure(self):
-        responses.add(responses.GET, 'http://ip-api.com/json/10.0.0.1',
-                      json={'status': 'fail', 'message': 'private range'})
-        assert osint.geo_asn('10.0.0.1') == {'ip': '10.0.0.1', 'error': 'private range'}
+        responses.add(responses.GET, 'http://ip-api.com/json/1.1.1.1',
+                      json={'status': 'fail', 'message': 'quota exceeded'})
+        assert osint.geo_asn('1.1.1.1') == {'ip': '1.1.1.1', 'error': 'quota exceeded'}
 
 
 # ----------------------------------------------------------------- run_recon
@@ -414,3 +414,93 @@ class TestMainIntegration:
         import json
         data = json.loads(out.read_text())
         assert ('recon' in data[0]) == bool(expected_calls)
+
+
+# ----------------------------------------------------------------- regressions found by manual testing
+
+class TestPortsAndHosts:
+    @responses.activate
+    def test_explicit_port_is_used_for_its_scheme(self):
+        responses.add(responses.GET, 'http://example.test:8080/', status=200, body='ok')
+        responses.add(responses.GET, 'https://example.test/', status=200, body='ok')
+        result = http_check.http_status('example.test', port=8080, port_scheme='http')
+        assert result['http']['url'] == 'http://example.test:8080/'
+        assert result['http']['status'] == 200
+        assert result['https']['url'] == 'https://example.test/'
+
+    @responses.activate
+    def test_ipv6_host_gets_brackets(self):
+        responses.add(responses.GET, 'http://[2001:db8::1]:8080/', status=200, body='ok')
+        responses.add(responses.GET, 'https://[2001:db8::1]/', status=200, body='ok')
+        result = http_check.http_status('2001:db8::1', port=8080, port_scheme='http')
+        assert result['http']['status'] == 200
+        assert result['https']['status'] == 200
+
+    @responses.activate
+    def test_unknown_redirect_when_http_fails(self):
+        responses.add(responses.GET, 'http://example.test/',
+                      body=requests.exceptions.ConnectionError('refused'))
+        responses.add(responses.GET, 'https://example.test/', status=200, body='ok')
+        assert http_check.http_status('example.test')['http_to_https'] is None
+
+    @pytest.mark.parametrize('message, expected', [
+        ("HTTPConnectionPool(host='h', port=80): Max retries exceeded with url: / (Caused by "
+         "NewConnectionError(\"...: Failed to establish a new connection: [Errno 111] "
+         "Connection refused\"))", 'connection refused'),
+        ("HTTPConnectionPool(host='h', port=80): Max retries exceeded (Caused by "
+         "NameResolutionError(\"Failed to resolve 'h' ([Errno -2] Name or service not known)\"))",
+         'could not resolve host'),
+        ("Caused by ProxyError('Unable to connect to proxy', OSError('Tunnel connection failed: "
+         "403 Forbidden'))", 'proxy refused the connection'),
+        ("Caused by NameResolutionError(\"Failed to resolve '::1' ([Errno -9] Address family "
+         "for hostname not supported)\")", 'address family (IPv4/IPv6) not supported on this network'),
+    ])
+    def test_short_error_messages(self, message, expected):
+        exc = requests.exceptions.ConnectionError(message)
+        assert http_check.short_error(exc) == expected
+
+    def test_tcp_ping_tries_explicit_port_first(self, monkeypatch):
+        tried = []
+
+        def connect(addr, timeout):
+            tried.append(addr[1])
+            raise ConnectionRefusedError('refused')
+
+        monkeypatch.setattr(socket, 'create_connection', connect)
+        ping_check.tcp_ping('example.test', ports=ping_check.ports_for(8080))
+        assert tried == [8080, 443, 80]
+
+
+class TestResolverFallbacks:
+    def test_hosts_file_names_resolve_when_dns_says_nxdomain(self, monkeypatch):
+        monkeypatch.setattr(dns.resolver.Resolver, 'resolve',
+                            _fake_resolve({('localhost', 'A'): dns.resolver.NXDOMAIN()}))
+        monkeypatch.setattr(socket, 'getaddrinfo', lambda host, port: [
+            (socket.AF_INET, None, None, None, ('127.0.0.1', 0))])
+        result = dns_check.dns_lookup('localhost')
+        assert result['records']['A'] == ['127.0.0.1']
+        assert 'system resolver' in result['note']
+
+    @pytest.mark.parametrize('ip', ['127.0.0.1', '10.1.2.3', '192.168.0.1', '::1', 'fe80::1'])
+    def test_geo_skips_private_addresses(self, ip):
+        result = osint.geo_asn(ip)  # no HTTP mock: a request would raise
+        assert 'private' in result['error']
+
+    @pytest.mark.parametrize('domain', ['localhost', 'site.test', 'x.invalid', 'printer.local',
+                                        'example.com.example'])
+    def test_whois_skips_reserved_names(self, domain, monkeypatch):
+        monkeypatch.setattr(osint, 'whois_query', lambda *a, **k: pytest.fail('queried'))
+        assert 'reserved' in osint.whois_lookup(domain)['error']
+
+
+class TestTextOutput:
+    def test_columns_are_firewall_and_manufacturer(self):
+        record = buildResultRecord('https://example.test/', 'Cloudflare (Cloudflare Inc.)',
+                                   'https://example.test/?x=1')
+        line = getTextResults([record])[0].split()
+        assert line == ['https://example.test/', 'Cloudflare', '(Cloudflare', 'Inc.)',
+                        'https://example.test/?x=1']
+
+    def test_undetected_record(self):
+        line = getTextResults([buildResultRecord('https://example.test/', None, None)])[0]
+        assert line.split() == ['https://example.test/', 'None', '(None)', 'None']

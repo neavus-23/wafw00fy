@@ -352,12 +352,15 @@ def print_recon(recon):
         print('%s[%s]%s' % (Y, title, E))
 
     def line(label, value, color=W):
-        print('    %-22s %s%s%s' % (label + ':', color, _fmt(value), E))
+        text = _fmt(value)
+        if len(text) > 160:
+            text = text[:157] + '...'
+        print('    %-22s %s%s%s' % (label + ':', color, text, E))
 
     def error_of(part):
         if isinstance(part, dict) and part.get('error') and len(part) <= 3:
             message = str(part['error'])
-            line('Error', message if len(message) <= 120 else message[:117] + '...', R)
+            line('Error', message, R)
             return True
         return False
 
@@ -407,8 +410,9 @@ def print_recon(recon):
             line(scheme.upper(), status, G if ok else R)
             if entry.get('redirects'):
                 line('  Redirects to', '%s -> %s' % (entry['final_url'], entry.get('final_status')))
-        line('HTTP -> HTTPS', 'yes' if http.get('http_to_https') else 'no',
-             G if http.get('http_to_https') else R)
+        redirect = http.get('http_to_https')
+        line('HTTP -> HTTPS', {True: 'yes', False: 'no'}.get(redirect, 'unknown'),
+             G if redirect else (R if redirect is False else W))
 
     tls = recon.get('tls', {})
     section('TLS')
@@ -454,17 +458,16 @@ def print_recon(recon):
         line('Hosting', geo.get('hosting'))
 
 def getTextResults(res=[]):
-    # leaving out some space for future possibilities of newer columns
-    # newer columns can be added to this tuple below
-    keys = ('detected', 'recon')
-    res = [({key: ba[key] for key in ba if key not in keys}) for ba in res]
+    '''Format results as aligned text columns: url, firewall (manufacturer), trigger url.'''
     rows = []
-    for dk in res:
-        p = [str(x) for _, x in dk.items()]
-        rows.append(p)
-    for m in rows:
-        m[1] = '%s (%s)' % (m[1], m[2])
-        m.pop()
+    for record in res:
+        rows.append([
+            str(record['url']),
+            '%s (%s)' % (record['firewall'], record['manufacturer']),
+            str(record['trigger_url']),
+        ])
+    if not rows:
+        return []
     defgen = [
         (max([len(str(row[i])) for row in rows]) + 3)
         for i in range(len(rows[0]))

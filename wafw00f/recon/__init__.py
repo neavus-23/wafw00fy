@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 from wafw00f.recon.dns_check import dns_lookup, is_ip
-from wafw00f.recon.http_check import fetch, http_status
+from wafw00f.recon.http_check import fetch, http_status, short_error
 from wafw00f.recon.osint import (geo_asn, registered_domain, tech_fingerprint,
                                  tls_certificate, well_known_files, whois_lookup)
 from wafw00f.recon.ping_check import ping
@@ -26,7 +26,10 @@ def _safe(func, *args, **kwargs):
         return func(*args, **kwargs)
     except Exception as exc:  # pylint: disable=broad-except
         log.debug('Recon step %s failed: %r', getattr(func, '__name__', func), exc)
-        return {'error': '%s: %s' % (type(exc).__name__, exc)}
+        reason = short_error(exc)
+        if reason == str(exc):
+            reason = '%s: %s' % (type(exc).__name__, reason)
+        return {'error': reason}
 
 
 def _first_ip(dns_result, host):
@@ -44,6 +47,13 @@ def run_recon(target_url, timeout=7, extraheaders=None, proxies=None):
     parsed = urlparse(target_url)
     host = parsed.hostname or target_url
     path = parsed.path or '/'
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    default_port = {'http': 80, 'https': 443}.get(parsed.scheme)
+    if port == default_port:
+        port = None
     headers = None
     if extraheaders:
         from wafw00f.lib.evillib import def_headers  # pylint: disable=import-outside-toplevel
@@ -53,9 +63,11 @@ def run_recon(target_url, timeout=7, extraheaders=None, proxies=None):
     result = {'host': host}
     with ThreadPoolExecutor(max_workers=6) as pool:
         dns_f = pool.submit(_safe, dns_lookup, host, timeout)
-        ping_f = pool.submit(_safe, ping, host, timeout)
-        http_f = pool.submit(_safe, http_status, host, path, timeout, headers, proxies)
-        tls_f = pool.submit(_safe, tls_certificate, host, parsed.port or 443, timeout)
+        ping_f = pool.submit(_safe, ping, host, timeout, 3, port)
+        http_f = pool.submit(_safe, http_status, host, path, timeout, headers, proxies,
+                             port, parsed.scheme)
+        tls_port = port if port and parsed.scheme == 'https' else 443
+        tls_f = pool.submit(_safe, tls_certificate, host, tls_port, timeout)
         whois_f = None
         if not is_ip(host):
             whois_f = pool.submit(_safe, whois_lookup, registered_domain(host), timeout)
