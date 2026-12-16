@@ -260,6 +260,28 @@ $   wafw00f https://example.org
 [~] Number of requests: 2
 ```
 
+### Reconnaissance
+
+Besides WAF detection, every scan also runs a set of reconnaissance checks
+against the target and prints them before the WAF result:
+
+| Check | What is reported |
+|---|---|
+| DNS | A, AAAA, CNAME, MX, NS, TXT and SOA records, SPF and DMARC (uses `dnspython`; falls back to A/AAAA only) |
+| Ping | ICMP ping (system `ping` binary); falls back to a TCP connect on ports 443/80 when ICMP is unavailable or filtered |
+| HTTP/HTTPS | Status code, reason and response time for both `http://` and `https://`, redirect chain and whether HTTP redirects to HTTPS |
+| TLS | Certificate subject, issuer, SANs, validity dates, days to expiry, TLS version and cipher; invalid certificates are still described |
+| WHOIS | Registrar, creation/expiry/update dates and name servers (direct port 43 queries following IANA referrals) |
+| Technologies | `Server`/`X-Powered-By` style headers, CMS/framework hints, present and missing security headers, `robots.txt` and `security.txt` |
+| Geo/ASN | Country, city, ISP, organization and ASN of the resolved IP |
+
+Notes:
+- Geo/ASN data comes from the public [ip-api.com](https://ip-api.com) service, so the target IP is sent to that third party.
+- With `--proxy`, only the HTTP/HTTPS checks go through the proxy; ping, DNS, WHOIS, TLS and Geo/ASN do not.
+- A failing check is reported as an error and never stops the scan.
+- JSON output (`-o out.json`) contains the full data in a `recon` object per result; CSV output appends summary columns (`ip`, `ping_ms`, `http_status`, `https_status`, `tls_expires`, `whois_registrar`, `country`, `asn`, ...); the text table is unchanged.
+- Use `--no-recon` to skip these checks and only detect WAFs.
+
 ## How do I install it?
 
 ### Install from PyPI (recommended)

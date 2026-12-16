@@ -32,3 +32,34 @@ def wafw00f_instance():
     """Create a WAFW00F instance for testing."""
     from wafw00f.main import WAFW00F
     return WAFW00F(target='https://example.com')
+
+
+FAKE_RECON = {
+    'host': 'example.test',
+    'ip': '192.0.2.10',
+    'dns': {'resolver': 'dnspython', 'records': {'A': ['192.0.2.10']}},
+    'ping': {'method': 'tcp', 'alive': True, 'port': 443, 'packet_loss': 0.0,
+             'rtt_ms': {'min': 1.0, 'avg': 1.0, 'max': 1.0}},
+    'http': {'http': {'status': 301, 'reason': 'Moved Permanently'},
+             'https': {'status': 200, 'reason': 'OK'}, 'http_to_https': True},
+    'tls': {'valid': True, 'issuer': {'organizationName': 'Test CA'},
+            'not_after': 'Jan 15 00:00:00 2030 GMT'},
+    'whois': {'registrar': 'Test Registrar', 'expires': '2030-01-01'},
+    'technologies': {'headers': {'Server': 'test'},
+                     'security_headers_missing': ['Permissions-Policy']},
+    'geo': {'country': 'Costa Rica', 'asn': 'AS64496 Test'},
+}
+
+
+@pytest.fixture(autouse=True)
+def fake_recon(monkeypatch):
+    """Keep main() offline: replace the reconnaissance step with canned data."""
+    calls = []
+
+    def _run_recon(target, **kwargs):
+        calls.append(target)
+        return dict(FAKE_RECON, host=target)
+
+    monkeypatch.setattr('wafw00f.main.run_recon', _run_recon)
+    monkeypatch.setattr('wafw00f.main.print_recon', lambda recon: None)
+    return calls
