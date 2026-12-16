@@ -509,11 +509,11 @@ def main():
     parser.add_option('-r', '--noredirect', action='store_false', dest='followredirect',
                       default=True, help='Do not follow redirections given by 3xx responses')
     parser.add_option('-t', '--test', dest='test', help='Test for one specific WAF (use --list to get names, quote names with spaces e.g. "AireeCDN (Airee)")')
-    parser.add_option('-o', '--output', dest='output', help='Write output to csv, json or text file depending on file extension. For stdout, specify - as filename.',
+    parser.add_option('-o', '--output', dest='output', help='Write output to csv, json or text file depending on file extension (csv is a report with one row per target). For stdout, specify - as filename.',
                       default=None)
     parser.add_option('-f', '--format', dest='format', help='Force output format to csv, json or text.',
                       default=None)
-    parser.add_option('-i', '--input-file', dest='input', help='Read targets from a file. Input format can be csv, json or text. For csv and json, a `url` column name or element is required.',
+    parser.add_option('-i', '--input-file', dest='input', help='Read targets from a file. Input format can be csv, json or text (one target per line). For csv and json, the targets go in a column named url, domain, host, hostname, website, site, target, dominio, sitio or equipo; the csv delimiter and encoding are detected automatically.',
                       default=None)
     parser.add_option('-l', '--list', dest='list', action='store_true',
                       default=False, help='List all WAFs that WAFW00F is able to detect')

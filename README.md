@@ -22,10 +22,32 @@
   </a>
 </p>
 
+This fork of [WAFW00F](https://github.com/EnableSecurity/wafw00f) adds a
+**reconnaissance** step to every scan (DNS, ping, HTTP/HTTPS status, TLS
+certificate, WHOIS, technologies and Geo/ASN), **target lists from CSV files**
+and a **one-row-per-target CSV report** ready for Excel.
+
+> Only scan systems you own or are authorised to test. The WAF detection sends
+> requests that contain attack strings, and the Geo/ASN lookup sends the target's
+> public IP address to [ip-api.com](https://ip-api.com).
+
+## Table of contents
+
+- [How does it work?](#how-does-it-work)
+- [What does it detect?](#what-does-it-detect)
+- [How do I install it?](#how-do-i-install-it)
+- [How do I use it?](#how-do-i-use-it)
+- [Reconnaissance](#reconnaissance)
+- [Scanning a list of domains](#scanning-a-list-of-domains)
+- [Output formats](#output-formats)
+- [Final Words](#final-words)
+
 ## How does it work?
 
 To do its magic, WAFW00F does the following:
 
+- Runs the [reconnaissance checks](#reconnaissance) on the target in parallel
+  (skipped with `--no-recon`).
 - Sends a _normal_ HTTP request and analyses the response; this identifies a
   number of WAF solutions.
 - If that is not successful, it sends a number of (potentially malicious) HTTP
@@ -33,8 +55,6 @@ To do its magic, WAFW00F does the following:
 - If that is also not successful, it analyses the responses previously
   returned and uses another simple algorithm to guess if a WAF or security
   solution is actively responding to our attacks.
-
-For further details, check out the source code on our [main repository](https://github.com/EnableSecurity/wafw00f).
 
 ## What does it detect?
 
@@ -232,14 +252,93 @@ $ wafw00f -l
   Shieldon Firewall                Shieldon.io
 ```
 
+## How do I install it?
+
+### Requirements
+
+- Python 3.10 or later.
+- The Python dependencies (`requests`, `requests[socks]` and `dnspython`) are
+  installed automatically by pip.
+- Optional: a system `ping` command for ICMP pings (`iputils-ping` on
+  Debian/Ubuntu; included in macOS and Windows). Without it, or when ICMP is
+  filtered, reachability is measured with a TCP connection instead.
+- For complete results, outbound access to TCP port 43 (WHOIS servers) and to
+  `ip-api.com` (Geo/ASN). When they are blocked, those checks are reported as
+  errors and the rest of the scan continues.
+
+### Install from GitHub (recommended)
+
+```
+python3 -m pip install git+https://github.com/neavus-23/wafw00fy.git
+```
+
+or with [pipx](https://pipx.pypa.io/):
+
+```
+pipx install git+https://github.com/neavus-23/wafw00fy.git
+```
+
+> **Note:** `pip install wafw00f` installs the original package from PyPI,
+> which does not include the reconnaissance and CSV features. Both packages are
+> named `wafw00f` and share the version number, so if the PyPI version is
+> already installed, pip keeps it. Replace it with either of:
+>
+> ```
+> python3 -m pip uninstall -y wafw00f
+> python3 -m pip install git+https://github.com/neavus-23/wafw00fy.git
+> ```
+>
+> ```
+> python3 -m pip install --force-reinstall git+https://github.com/neavus-23/wafw00fy.git
+> ```
+>
+> Check with `wafw00f --help`: the fork lists the `--no-recon` option.
+
+### From source
+
+> NOTE: Be careful not to break your system packages while installing wafw00f.
+> Use a virtual environment as shown below.
+
+```
+git clone https://github.com/neavus-23/wafw00fy.git
+cd wafw00fy/
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python3 -m pip install .
+```
+
+### Via Docker
+
+Clone this repository first and build the image:
+
+```
+docker build . -t wafw00f
+docker run --rm -it wafw00f https://example.com
+```
+
+To scan a list and keep the report, mount a folder:
+
+```
+docker run --rm -v "$PWD:/data" wafw00f -i /data/targets.csv -o /data/report.csv
+```
+
+### For development
+
+```
+python3 -m pip install -e . pytest pytest-mock responses
+pytest
+```
+
+The `dev` extra (`pip install -e .[dev]`) also installs `prospector`, which may
+fail to build on recent Python versions; in that case install the test tools as
+shown above.
+
 ## How do I use it?
 
-First, install the tools as described [here](#how-do-i-install-it).
+Pass one or more URLs as arguments. A bare domain is scanned over `https://`.
 
-For help you can make use of the `--help` option. The basic usage is to pass
-an URL as an argument. Example:
 ```
-$   wafw00f https://example.org
+$ wafw00f https://example.org
 
                    ______
                   /      \
@@ -256,37 +355,167 @@ $   wafw00f https://example.org
     The Web Application Firewall Fingerprinting Toolkit
 
 [*] Checking https://example.org
+[*] Reconnaissance of example.org
+[DNS]
+    A:                     93.184.215.14
+    AAAA:                  2606:2800:21f:cb07:6820:80da:af6b:8b2c
+    NS:                    a.iana-servers.net, b.iana-servers.net
+    TXT:                   v=spf1 -all
+    SPF:                   v=spf1 -all
+    DMARC:                 v=DMARC1;p=reject;sp=reject;adkim=s;aspf=s
+[Ping]
+    Reachable:             yes
+    Method:                icmp
+    RTT (ms):              min 10.1 / avg 11.4 / max 12.8
+    Packet loss (%):       0.0
+[HTTP/HTTPS]
+    HTTP:                  301 Moved Permanently (98.2 ms)
+      Redirects to:        https://example.org/ -> 200
+    HTTPS:                 200 OK (121.5 ms)
+    HTTP -> HTTPS:         yes
+[TLS]
+    Valid:                 yes
+    Subject:               www.example.org
+    Issuer:                DigiCert Inc
+    SAN:                   www.example.org, example.org
+    Valid until:           Mar  1 23:59:59 2027 GMT (75 days)
+    Protocol:              TLSv1.3 TLS_AES_256_GCM_SHA384
+[WHOIS]
+    Domain:                example.org
+    Registrar:             ICANN
+    Created:               1995-08-31T04:00:00Z
+    Expires:               2027-08-30T04:00:00Z
+    Updated:               2026-08-14T07:01:39Z
+    Name servers:          a.iana-servers.net, b.iana-servers.net
+[Technologies]
+    Server:                ECAcc (nyd/D184)
+    Detected:              -
+    Security headers:      -
+    Missing headers:       Strict-Transport-Security, Content-Security-Policy, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy
+    robots.txt:            not found
+    security.txt:          not found
+[Geo/ASN]
+    Location:              Norwell, Massachusetts, United States
+    ISP / Org:             Edgecast Inc. / Edgecast Inc.
+    ASN:                   AS15133 Edgecast Inc.
+    Hosting:               True
 [+] The site https://example.org is behind Edgecast (Verizon Digital Media) WAF.
 [~] Number of requests: 2
 ```
 
-### Scanning a list of domains from CSV
+The values above are illustrative. Use `--no-recon` to get only the WAF result.
 
-Pass a list of targets with `-i`. CSV files may be saved straight from Excel:
-comma, semicolon, tab or `|` separators, UTF-8 (with or without BOM) and the
-Windows ANSI encoding are all detected automatically.
+### Command line options
 
-The column with the domains must be named one of `url`, `domain`, `host`,
-`hostname`, `website`, `site`, `target`, `dominio`, `sitio` or `equipo`
-(case insensitive). Other columns are ignored. Each cell may hold a bare domain
-(`example.com`, scanned over https), a full URL (`http://example.com/`) or a URL
-with a port (`https://example.com:8443/`). Blank cells, cells starting with `#`
-and duplicates are skipped. A one-column file without a header also works.
-See [docs/targets-example.csv](docs/targets-example.csv):
+| Option | Description |
+|---|---|
+| `-h`, `--help` | Show the help message and exit. |
+| `-v`, `--verbose` | Enable verbosity; repeat (`-vv`, `-vvv`) for more. |
+| `-a`, `--findall` | Find all WAFs that match the signatures instead of stopping at the first one. |
+| `-r`, `--noredirect` | Do not follow redirections given by 3xx responses. |
+| `-t TEST`, `--test=TEST` | Test for one specific WAF (see `--list`; quote names with spaces, e.g. `"AireeCDN (Airee)"`). |
+| `-o OUTPUT`, `--output=OUTPUT` | Write the results to a file; the format follows the extension (`.csv`, `.json`, anything else is text). Use `-` for stdout. See [Output formats](#output-formats). |
+| `-f FORMAT`, `--format=FORMAT` | Force the output format: `csv`, `json` or `text`. |
+| `-i INPUT`, `--input-file=INPUT` | Read targets from a csv, json or text file. See [Scanning a list of domains](#scanning-a-list-of-domains). |
+| `-l`, `--list` | List all WAFs that WAFW00F is able to detect. |
+| `-p PROXY`, `--proxy=PROXY` | Use an HTTP or SOCKS proxy, e.g. `http://hostname:8080`, `socks5://hostname:1080`, `http://user:pass@hostname:8080`. |
+| `-V`, `--version` | Print the version and exit. |
+| `-H HEADERS`, `--headers=HEADERS` | Read custom headers (one `Name: value` per line) from a file to replace the default header set. |
+| `-T TIMEOUT`, `--timeout=TIMEOUT` | Timeout in seconds for each request and check (default 7). |
+| `--no-colors` | Disable ANSI colours in the output. |
+| `--no-recon` | Skip the reconnaissance checks and only detect WAFs. |
+
+### Examples
+
+```
+# Several targets at once
+wafw00f example.com https://example.org http://example.net:8080/
+
+# Report every matching WAF, not only the first one
+wafw00f -a https://example.org
+
+# Check for one specific WAF
+wafw00f -t "Cloudflare (Cloudflare Inc.)" https://example.org
+
+# Through a proxy, with custom headers and a longer timeout
+wafw00f -p socks5://127.0.0.1:1080 -H headers.txt -T 15 https://example.org
+
+# WAF detection only, as JSON on stdout
+wafw00f --no-recon -o - -f json https://example.org
+```
+
+## Reconnaissance
+
+Unless `--no-recon` is given, every scan runs these checks in parallel and
+prints them before the WAF result:
+
+| Check | What is reported |
+|---|---|
+| DNS | A, AAAA, CNAME, MX, NS, TXT and SOA records, SPF and DMARC. Names that only exist in the hosts file (e.g. `localhost`) are resolved with the system resolver. |
+| Ping | ICMP ping with the system `ping` command. Falls back to a TCP connection (to the port of the URL first, then 443 and 80) when ICMP is unavailable or filtered. |
+| HTTP/HTTPS | Status code, reason and response time of both `http://` and `https://`, the redirect chain, and whether HTTP redirects to HTTPS. |
+| TLS | Certificate subject, issuer, SANs, validity dates, days to expiry, TLS version and cipher. Invalid certificates (self-signed, expired...) are still described, with the reason. |
+| WHOIS | Registrar, creation, expiry and update dates and name servers, queried directly on port 43 following the IANA referral. |
+| Technologies | `Server`, `X-Powered-By` and similar headers, CMS/framework hints, present and missing security headers, and whether `robots.txt` and `security.txt` exist. |
+| Geo/ASN | Country, city, ISP, organization and ASN of the resolved IP, from [ip-api.com](https://ip-api.com). |
+
+Notes:
+- A check that fails is shown as `Error:` and never stops the scan. A check that
+  does not apply is shown as `Skipped:` (WHOIS of an IP address or of a reserved
+  name such as `localhost`, `.test` or `.local`; Geo/ASN of a private IP).
+- Private, loopback and other non-public IP addresses are never sent to
+  ip-api.com.
+- A port in the URL (`http://example.com:8080/`) is used for the check of that
+  scheme, for the TCP ping and, for `https://` URLs, for the TLS check. The other
+  scheme is checked on its default port.
+- With `--proxy`, only the HTTP/HTTPS checks go through the proxy; ping, DNS,
+  WHOIS, TLS and Geo/ASN connect directly.
+
+## Scanning a list of domains
+
+Pass a file with `-i`. The format follows the extension:
+
+- **CSV** (`.csv`): files can be saved straight from Excel. Comma, semicolon,
+  tab or `|` separators, UTF-8 (with or without BOM) and the Windows ANSI
+  encoding are detected automatically. The column with the domains must be
+  named one of `url`, `domain`, `host`, `hostname`, `website`, `site`,
+  `target`, `dominio`, `sitio` or `equipo` (case insensitive); other columns
+  are ignored. A one-column file without a header also works.
+- **JSON** (`.json`): a list of strings, or of objects with one of the column
+  names above, e.g. `[{"url": "example.com"}, "example.org"]`.
+- **Text** (any other extension): one target per line.
+
+Each entry may be a bare domain (`example.com`, scanned over https), a full URL
+(`http://example.com/`) or a URL with a port (`https://example.com:8443/`).
+Blank entries, entries starting with `#` and duplicates are skipped. See
+[docs/targets-example.csv](docs/targets-example.csv):
 
 ```
 domain;name;notes
 example.com;Main site;Production
 https://shop.example.com/;Shop;
+http://intranet.example.local:8080/;Intranet;Internal port
 ```
 
 ```
-$ wafw00f -i targets.csv -o report.csv
+wafw00f -i targets.csv -o report.csv
 ```
 
-The CSV report has **one row per target** of the list, including sites that are
-down, and is written for Excel in a Spanish locale: `;` separator, UTF-8 with BOM
-and decimal commas. Columns:
+## Output formats
+
+Choose the format with the extension of `-o`, or force it with `-f`.
+
+| Format | Content |
+|---|---|
+| Text | One line per result: URL, `firewall (manufacturer)` and the trigger URL. |
+| JSON | One object per detected WAF (or one per target when none is found) with `url`, `detected`, `firewall`, `manufacturer`, `trigger_url` and, unless `--no-recon`, a `recon` object with the full data of every check. |
+| CSV | A report with **one row per target**, described below. |
+
+### CSV report
+
+Every target of the list gets exactly one row, including sites that are down.
+The file is made for Excel in a Spanish locale: `;` separator, UTF-8 with BOM
+(files only; output to stdout has no BOM) and decimal commas. Columns:
 
 | Group | Columns |
 |---|---|
@@ -299,87 +528,33 @@ and decimal commas. Columns:
 | WHOIS | Registrar, Domain Created, Domain Expires, WHOIS Name Servers |
 | Technologies | Server, X-Powered-By, Technologies, Security Headers Present, Security Headers Missing, robots.txt, security.txt |
 | Geo/ASN | Country, City, ISP, Organization, ASN, Hosting Provider |
-| Diagnostics | Check Errors (checks that failed), Skipped Checks (checks that do not apply, e.g. WHOIS of an IP), Scanned At (UTC) |
+| Diagnostics | Check Errors (checks that failed), Skipped Checks (checks that do not apply), Scanned At (UTC) |
 
-Several WAFs found for one target (`-a`) are listed in the same cell, separated
-by `; `. Dates use `YYYY-MM-DD`. Cells that a spreadsheet would run as a formula
-(starting with `=`, `+`, `-` or `@`) are prefixed with `'`. With `--no-recon`
-only the Target, WAF and Scanned At columns are written. Output to stdout
-(`-o - -f csv`) uses the same format without the BOM.
-
-### Reconnaissance
-
-Besides WAF detection, every scan also runs a set of reconnaissance checks
-against the target and prints them before the WAF result:
-
-| Check | What is reported |
-|---|---|
-| DNS | A, AAAA, CNAME, MX, NS, TXT and SOA records, SPF and DMARC (uses `dnspython`; falls back to A/AAAA only) |
-| Ping | ICMP ping (system `ping` binary); falls back to a TCP connect on ports 443/80 when ICMP is unavailable or filtered |
-| HTTP/HTTPS | Status code, reason and response time for both `http://` and `https://`, redirect chain and whether HTTP redirects to HTTPS |
-| TLS | Certificate subject, issuer, SANs, validity dates, days to expiry, TLS version and cipher; invalid certificates are still described |
-| WHOIS | Registrar, creation/expiry/update dates and name servers (direct port 43 queries following IANA referrals) |
-| Technologies | `Server`/`X-Powered-By` style headers, CMS/framework hints, present and missing security headers, `robots.txt` and `security.txt` |
-| Geo/ASN | Country, city, ISP, organization and ASN of the resolved IP |
-
-Notes:
-- Geo/ASN data comes from the public [ip-api.com](https://ip-api.com) service, so the target IP is sent to that third party.
-- With `--proxy`, only the HTTP/HTTPS checks go through the proxy; ping, DNS, WHOIS, TLS and Geo/ASN do not.
-- A failing check is reported as an error and never stops the scan.
-- JSON output (`-o out.json`) contains the full data in a `recon` object per result; CSV output is the report described above; the text table is unchanged.
-- Use `--no-recon` to skip these checks and only detect WAFs.
-
-## How do I install it?
-
-### Install from PyPI (recommended)
-Run:
-```
-python3 -m pip install wafw00f
-```
-or
-```
-pip3 install wafw00f
-```
-
-### Via Docker
-It is also possible to run it within a docker container. Clone this repository first and build the Docker image using:
-```
-docker build . -t wafw00f
-```
-Now you can run:
-```
-docker run --rm -it wafw00f https://example.com
-```
-
-### From source
-> NOTE: Be careful to not break your system packages while installing wafw00f. Use venv as and when required.
-
-Clone the repository:
-```
-git clone https://github.com/enablesecurity/wafw00f.git
-```
-Then:
-```
-cd wafw00f/
-python3 -m pip install .
-```
-
-Or, by using pipx directly:
-```
-pipx install git+https://github.com/EnableSecurity/wafw00f.git
-```
+- Several WAFs found for one target (`-a`) share one cell, separated by `; `.
+- Dates use `YYYY-MM-DD`, and every cell is kept on a single line.
+- Cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`
+  or `@`) are prefixed with `'`.
+- With `--no-recon`, only the Target, WAF and Scanned At columns are written.
+- This format replaces the original WAFW00F CSV
+  (`url,detected,trigger_url,firewall,manufacturer`). Scripts that read the old
+  CSV can use the JSON output instead.
 
 ## Final Words
 
-__Questions?__ Pull up an [issue on GitHub Issue Tracker](https://github.com/enablesecurity/wafw00f/issues/new) or contact [me](mailto:sandro@enablesecurity.com).
-[Pull requests](https://github.com/enablesecurity/wafw00f/pulls), [ideas and issues](https://github.com/enablesecurity/wafw00f/issues) are highly welcome.
+__Questions about this fork?__ Open an [issue on this repository](https://github.com/neavus-23/wafw00fy/issues/new).
+
+WAFW00F itself is developed by Enable Security: for the original tool, pull up an [issue on its GitHub Issue Tracker](https://github.com/enablesecurity/wafw00f/issues/new) or contact [Sandro Gauci](mailto:sandro@enablesecurity.com).
+
+[Pull requests](https://github.com/neavus-23/wafw00fy/pulls), [ideas and issues](https://github.com/neavus-23/wafw00fy/issues) are highly welcome.
 
 Some useful links:
 
+- [This fork on GitHub](https://github.com/neavus-23/wafw00fy)
+- [Original WAFW00F repository](https://github.com/EnableSecurity/wafw00f)
 - [Documentation/Wiki](https://github.com/enablesecurity/wafw00f/wiki/)
-- [Pypi Package Repository](https://pypi.org/project/wafw00f)
+- [Original package on PyPI](https://pypi.org/project/wafw00f) (without the features of this fork)
 
-Presently being developed and maintained by:
+The original WAFW00F is developed and maintained by:
 
 - Sandro Gauci ([@SandroGauci](https://twitter.com/sandrogauci))
 - Pinaki Mondal ([@0xInfection](https://twitter.com/0xinfection))
